@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=PEO Live TV
+GenericName=Live TV
+Comment=Watch PEO TV live channels with your remote
+Exec=peotv-live
+Icon=peotv-live
+Terminal=false
+Categories=AudioVideo;Video;TV;
+StartupWMClass=peotv-live

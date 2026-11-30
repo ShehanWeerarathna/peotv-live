@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PEO Live</title>
+<style>
+  :root {
+    --bg: #070d1f; --card: #121a33; --text: #eef2ff; --muted: #8d97b8;
+    --accent: #ffb400; --live: #e5223b; --focus: #ffffff;
+    --s: 1vh;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: "Inter", "Noto Sans", "Noto Sans Sinhala", "DejaVu Sans", sans-serif;
+    overflow: hidden; cursor: none; user-select: none; }
+
+  /* ---------- browse ---------- */
+  #browse { position: absolute; inset: 0; overflow-y: auto; scroll-behavior: smooth;
+    padding: calc(4 * var(--s)) calc(5 * var(--s)) calc(12 * var(--s)); scrollbar-width: none; }
+  #browse::-webkit-scrollbar { display: none; }
+  header { display: flex; align-items: baseline; gap: calc(2 * var(--s));
+    margin-bottom: calc(2 * var(--s)); }
+  header h1 { margin: 0; font-size: calc(4.2 * var(--s)); letter-spacing: .02em; }
+  header .count { color: var(--muted); font-size: calc(2.2 * var(--s)); }
+  header .hint { margin-left: auto; color: var(--muted); font-size: calc(1.9 * var(--s)); }
+  h2 { font-size: calc(2.6 * var(--s)); font-weight: 600; color: var(--muted);
+    margin: calc(3.2 * var(--s)) 0 calc(1.4 * var(--s)); }
+  .grid { display: grid; gap: calc(2 * var(--s));
+    grid-template-columns: repeat(auto-fill, minmax(calc(30 * var(--s)), 1fr)); }
+  .card { position: relative; aspect-ratio: 16 / 9; border-radius: calc(1.2 * var(--s));
+    background: var(--card) center / cover no-repeat; overflow: hidden;
+    outline: calc(.45 * var(--s)) solid transparent; outline-offset: calc(.35 * var(--s));
+    transition: transform .12s ease, outline-color .12s ease; }
+  .card.focus { outline-color: var(--focus); transform: scale(1.06); z-index: 2;
+    box-shadow: 0 calc(1.5 * var(--s)) calc(4 * var(--s)) rgba(0,0,0,.6); }
+  .card .shade { position: absolute; inset: 0;
+    background: linear-gradient(180deg, rgba(0,0,0,0) 45%, rgba(0,0,0,.85)); }
+  .card .name { position: absolute; left: calc(1.4 * var(--s)); right: calc(1.4 * var(--s));
+    bottom: calc(1.1 * var(--s)); font-size: calc(2.2 * var(--s)); font-weight: 600;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card .num { position: absolute; right: calc(1.2 * var(--s)); top: calc(1 * var(--s));
+    font-size: calc(1.7 * var(--s)); color: rgba(255,255,255,.8);
+    background: rgba(0,0,0,.45); border-radius: calc(.6 * var(--s)); padding: 0 calc(.8 * var(--s)); }
+  .badge { display: inline-flex; align-items: center; gap: calc(.7 * var(--s));
+    background: var(--live); color: #fff; font-weight: 700; text-transform: uppercase;
+    letter-spacing: .06em; border-radius: 999px; font-size: calc(1.5 * var(--s));
+    padding: calc(.35 * var(--s)) calc(1.1 * var(--s)); }
+  .badge::before { content: ""; width: calc(1 * var(--s)); height: calc(1 * var(--s));
+    border-radius: 50%; background: #fff; }
+  .card .badge { position: absolute; left: calc(1.2 * var(--s)); top: calc(1 * var(--s)); }
+  .card.playing::after { content: "▶ Now playing"; position: absolute; right: calc(1.2 * var(--s));
+    bottom: calc(1.1 * var(--s)); font-size: calc(1.6 * var(--s)); color: var(--accent); }
+
+  #status { position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: calc(2 * var(--s));
+    font-size: calc(2.6 * var(--s)); color: var(--muted); text-align: center; padding: 10vw; }
+  #status.hidden { display: none; }
+
+  /* ---------- player ---------- */
+  #player { position: absolute; inset: 0; background: #000; display: none; }
+  body.playing #player { display: block; }
+  body.playing #browse { visibility: hidden; }
+  video { width: 100%; height: 100%; object-fit: contain; background: #000; }
+  #osd { position: absolute; left: 0; right: 0; bottom: 0;
+    padding: calc(5 * var(--s)) calc(5 * var(--s)) calc(4 * var(--s));
+    background: linear-gradient(180deg, rgba(0,0,0,0), rgba(0,0,0,.85));
+    display: flex; align-items: center; gap: calc(2.4 * var(--s));
+    transition: opacity .3s ease; }
+  #osd.hidden { opacity: 0; }
+  #osd img { height: calc(9 * var(--s)); aspect-ratio: 16/9; object-fit: cover;
+    border-radius: calc(.8 * var(--s)); background: var(--card); }
+  #osd .t { font-size: calc(3.6 * var(--s)); font-weight: 700; }
+  #osd .c { font-size: calc(2 * var(--s)); color: var(--muted); margin-top: calc(.6 * var(--s)); }
+  #osd .n { margin-left: auto; font-size: calc(5 * var(--s)); font-weight: 700; color: var(--accent); }
+  #pmsg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    font-size: calc(2.6 * var(--s)); background: rgba(0,0,0,.7);
+    padding: calc(1.6 * var(--s)) calc(3 * var(--s)); border-radius: calc(1.2 * var(--s)); }
+  #pmsg.hidden { display: none; }
+  .spinner { width: calc(6 * var(--s)); height: calc(6 * var(--s)); border-radius: 50%;
+    border: calc(.6 * var(--s)) solid rgba(255,255,255,.2); border-top-color: #fff;
+    animation: spin 1s linear infinite; margin: 0 auto calc(1.2 * var(--s)); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div id="browse">
+  <header>
+    <h1>Live TV</h1><span class="count" id="count"></span>
+    <span class="hint">OK play · Ch± zap · Back return · Menu options</span>
+  </header>
+  <div id="rows"></div>
+</div>
+<div id="status"><div class="spinner"></div><div id="statusText">Loading channels…</div></div>
+
+<div id="player">
+  <video id="video" autoplay playsinline></video>
+  <div id="osd" class="hidden">
+    <img id="osdImg" alt="">
+    <div><div class="t" id="osdTitle"></div>
+      <div class="c"><span class="badge">Live</span> &nbsp;<span id="osdCat"></span></div></div>
+    <div class="n" id="osdNum"></div>
+  </div>
+  <div id="pmsg" class="hidden"></div>
+</div>
+
+<script>/*__HLS_JS__*/</script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const TAG = "__peolive:";
+function send(type, data) { console.debug(TAG + JSON.stringify({ type, data })); }
+function log(...a) { console.log("[ui]", ...a); }
+
+const App = {
+  channels: [], cards: [], focusIdx: 0, current: -1, hls: null,
+  osdTimer: null, retryTimer: null, retries: 0, stallTimer: null, numBuf: "", numTimer: null,
+
+  // ---------- data from Python
+  setStatus(text) {
+    $("status").classList.toggle("hidden", !text);
+    $("statusText").textContent = text || "";
+    document.querySelector("#status .spinner").style.display =
+      /…$/.test(text || "") ? "" : "none";
+  },
+
+  setChannels(list, lastId) {
+    const prevId = this.channels[this.focusIdx] && this.channels[this.focusIdx].id;
+    this.channels = list;
+    const rows = $("rows");
+    rows.innerHTML = "";
+    this.cards = [];
+    let cat = null, grid = null;
+    list.forEach((ch, i) => {
+      if (ch.category !== cat) {
+        cat = ch.category;
+        const h = document.createElement("h2"); h.textContent = cat; rows.appendChild(h);
+        grid = document.createElement("div"); grid.className = "grid"; rows.appendChild(grid);
+      }
+      const c = document.createElement("div");
+      c.className = "card";
+      if (ch.image) c.style.backgroundImage = `url("${ch.image.replace(/"/g, "%22")}")`;
+      c.innerHTML = `<div class="shade"></div><span class="badge">Live</span>
+        <span class="num">${i + 1}</span><div class="name"></div>`;
+      c.querySelector(".name").textContent = ch.title;
+      c.addEventListener("click", () => { this.focus(i); this.play(i); });
+      grid.appendChild(c);
+      this.cards.push(c);
+    });
+    $("count").textContent = list.length ? `${list.length} channels` : "";
+    this.setStatus(list.length ? "" : "No live channels available on your package.");
+    const want = prevId ?? lastId;
+    const idx = Math.max(0, list.findIndex((c) => c.id === want));
+    if (list.length) this.focus(idx, true);
+  },
+
+  // ---------- browse navigation
+  focus(i, instant) {
+    if (!this.cards.length) return;
+    i = Math.max(0, Math.min(this.cards.length - 1, i));
+    this.cards[this.focusIdx] && this.cards[this.focusIdx].classList.remove("focus");
+    this.focusIdx = i;
+    const c = this.cards[i];
+    c.classList.add("focus");
+    c.scrollIntoView({ block: "center", behavior: instant ? "auto" : "smooth" });
+  },
+
+  move(dx, dy) {
+    // Spatial navigation: nearest card in the pressed direction.
+    const cur = this.cards[this.focusIdx];
+    if (!cur) return;
+    const r0 = cur.getBoundingClientRect();
+    const cx = r0.left + r0.width / 2, cy = r0.top + r0.height / 2;
+    let best = -1, bestScore = Infinity;
+    this.cards.forEach((c, i) => {
+      if (i === this.focusIdx) return;
+      const r = c.getBoundingClientRect();
+      const x = r.left + r.width / 2 - cx, y = r.top + r.height / 2 - cy;
+      const along = dx ? x * dx : y * dy;
+      const across = dx ? Math.abs(y) : Math.abs(x);
+      if (along <= 1) return;
+      if (dx && across > r0.height / 2) return;      // left/right stays on the row
+      const score = along + across * 3;
+      if (score < bestScore) { bestScore = score; best = i; }
+    });
+    if (best < 0 && dx) best = this.focusIdx + dx;   // wrap to next/prev row
+    if (best >= 0 && best < this.cards.length) this.focus(best);
+  },
+
+  // ---------- playback
+  play(i) {
+    if (!this.channels.length) return;
+    i = (i + this.channels.length) % this.channels.length;
+    const ch = this.channels[i];
+    this.current = i;
+    this.retries = 0;
+    this.cards.forEach((c, k) => c.classList.toggle("playing", k === i));
+    document.body.classList.add("playing");
+    this.showOsd();
+    send("playing", { id: ch.id, title: ch.title });
+    this.load(ch.url);
+  },
+
+  load(url) {
+    clearTimeout(this.retryTimer);
+    this.destroyHls();
+    const v = $("video");
+    this.msg("loading");
+    if (!window.Hls || !Hls.isSupported()) { this.msg("This player can't play HLS."); return; }
+    const hls = new Hls({
+      lowLatencyMode: false,
+      liveSyncDurationCount: 3,          // start ~3 segments behind the live edge
+      liveMaxLatencyDurationCount: 10,   // fell too far behind -> jump back to live
+      maxBufferLength: 30,
+      backBufferLength: 30,
+      manifestLoadingMaxRetry: 4, levelLoadingMaxRetry: 6, fragLoadingMaxRetry: 6,
+      enableWorker: true,
+    });
+    this.hls = hls;
+    hls.on(Hls.Events.MANIFEST_PARSED, () => { v.play().catch(() => {}); });
+    hls.on(Hls.Events.FRAG_BUFFERED, () => { this.retries = 0; });
+    hls.on(Hls.Events.ERROR, (_e, d) => {
+      log("hls error", d.type, d.details, d.fatal, d.response && d.response.code);
+      if (!d.fatal) return;
+      if (d.type === Hls.ErrorTypes.MEDIA_ERROR && this.retries < 2) {
+        this.retries++; hls.recoverMediaError(); return;
+      }
+      this.scheduleRetry(d.response && d.response.code === 403
+        ? "Stream refused (403)" : "Stream interrupted");
+    });
+    hls.loadSource(url);
+    hls.attachMedia(v);
+  },
+
+  scheduleRetry(reason) {
+    this.destroyHls();
+    this.retries++;
+    const wait = Math.min(30, 2 * this.retries);
+    this.msg(`${reason} — retrying in ${wait}s`);
+    const idx = this.current;
+    this.retryTimer = setTimeout(() => {
+      if (this.current === idx && document.body.classList.contains("playing"))
+        this.load(this.channels[idx].url);
+    }, wait * 1000);
+  },
+
+  destroyHls() {
+    if (this.hls) { try { this.hls.destroy(); } catch (e) {} this.hls = null; }
+    const v = $("video");
+    v.removeAttribute("src"); v.load();
+  },
+
+  stop() {
+    clearTimeout(this.retryTimer);
+    this.destroyHls();
+    this.msg("");
+    document.body.classList.remove("playing");
+    if (this.current >= 0) this.focus(this.current, true);
+    send("stopped", {});
+  },
+
+  goLive() {
+    const v = $("video");
+    if (this.hls && this.hls.liveSyncPosition) v.currentTime = this.hls.liveSyncPosition;
+    v.play().catch(() => {});
+  },
+
+  msg(text) {
+    const m = $("pmsg");
+    if (text === "loading") { m.innerHTML = '<div class="spinner"></div>Tuning…'; }
+    else m.textContent = text;
+    m.classList.toggle("hidden", !text);
+  },
+
+  showOsd(ms = 4000) {
+    const ch = this.channels[this.current];
+    if (!ch) return;
+    $("osdTitle").textContent = ch.title;
+    $("osdCat").textContent = ch.category;
+    $("osdNum").textContent = this.current + 1;
+    $("osdImg").src = ch.image || "";
+    $("osd").classList.remove("hidden");
+    clearTimeout(this.osdTimer);
+    this.osdTimer = setTimeout(() => $("osd").classList.add("hidden"), ms);
+  },
+
+  digit(d) {
+    // Type a channel number; tunes after a short pause.
+    this.numBuf = (this.numBuf + d).slice(-3);
+    const playing = document.body.classList.contains("playing");
+    if (playing) { $("osdNum").textContent = this.numBuf + "–"; $("osd").classList.remove("hidden"); }
+    else this.focus(parseInt(this.numBuf, 10) - 1);
+    clearTimeout(this.numTimer);
+    this.numTimer = setTimeout(() => {
+      const n = parseInt(this.numBuf, 10) - 1; this.numBuf = "";
+      if (n >= 0 && n < this.channels.length) { this.focus(n); this.play(n); }
+      else if (playing) this.showOsd();
+    }, 1500);
+  },
+
+  // ---------- keys (sent from Python so remote keys work everywhere)
+  key(k) {
+    const playing = document.body.classList.contains("playing");
+    if (/^[0-9]$/.test(k)) return this.digit(k), true;
+    if (playing) {
+      switch (k) {
+        case "up": case "chup": this.play(this.current - 1); return true;
+        case "down": case "chdown": this.play(this.current + 1); return true;
+        case "ok": case "left": case "right": this.showOsd(); this.goLive(); return true;
+        case "back": this.stop(); return true;
+      }
+      return false;
+    }
+    switch (k) {
+      case "up": this.move(0, -1); return true;
+      case "down": this.move(0, 1); return true;
+      case "left": this.move(-1, 0); return true;
+      case "right": this.move(1, 0); return true;
+      case "chup": this.focus(this.focusIdx - 1); return true;
+      case "chdown": this.focus(this.focusIdx + 1); return true;
+      case "ok": this.play(this.focusIdx); return true;
+      case "back": return false;   // Python decides (press twice to quit)
+    }
+    return false;
+  },
+};
+
+// Stall watchdog: live streams sometimes freeze without an hls.js error.
+(function () {
+  const v = $("video");
+  let lastT = 0, still = 0;
+  setInterval(() => {
+    if (!document.body.classList.contains("playing") || !App.hls || v.paused && v.readyState < 2) {
+      still = 0; return;
+    }
+    if (v.currentTime === lastT) still++; else { still = 0; App.msg(""); }
+    lastT = v.currentTime;
+    if (still === 4) App.goLive();
+    if (still >= 10) { still = 0; App.scheduleRetry("Stream stalled"); }
+  }, 1000);
+  v.addEventListener("playing", () => App.msg(""));
+  v.addEventListener("waiting", () => App.msg("loading"));
+})();
+
+window.App = App;
+send("ready", {});
+</script>
+</body>
+</html>
