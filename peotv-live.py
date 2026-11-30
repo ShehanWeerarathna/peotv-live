@@ -666,17 +666,21 @@ class LoginView(QWidget):
             self.page.profile().cookieStore().deleteAllCookies()
             QTimer.singleShot(300, lambda: self.view.load(QUrl(SIGNIN_URL)))
             return
-        if not ok:
-            self.toast.show_message("Couldn't load the sign-in page. Menu → Reload.", 4000)
-            return
+        # Checked even when ok is False: the firewall's block page arrives as an
+        # HTTP 429, which Qt reports as a failed load.
         if self.page.url().host().endswith("peomobile.com"):
-            self.page.runJavaScript(JS_IS_BLOCKED, 0, self._check_blocked)
+            self.page.runJavaScript(JS_IS_BLOCKED, 0,
+                                    lambda blocked: self._check_blocked(blocked, ok))
+        elif not ok:
+            self.toast.show_message("Couldn't load the sign-in page. Menu → Reload.", 4000)
 
-    def _check_blocked(self, is_blocked):
+    def _check_blocked(self, is_blocked, ok=True):
         if not self.active:
             return
         if not is_blocked:
             self.block_count = 0
+            if not ok:
+                self.toast.show_message("Couldn't load the sign-in page. Menu → Reload.", 4000)
             return
         # Wait before trying again: reloading straight away extends the block.
         delay = self.BLOCK_RETRY_S[min(self.block_count, len(self.BLOCK_RETRY_S) - 1)]
