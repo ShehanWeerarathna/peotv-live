@@ -60,6 +60,12 @@ once: the session is saved and refreshed automatically.
   back-off. The stream CDN only accepts browser requests from the
   `https://peomobile.com` origin, so the player page is loaded with that base
   URL.
+* **Rate limits:** the site's firewall (SafeLine) blocks an IP that sends
+  requests too fast, with an "Access Forbidden / Blocked for Access Too Fast"
+  page. The app recognises that page and waits before retrying (5, 10, 20,
+  then 30 min) instead of reloading. A firewall 403 is never treated as a
+  rejected login. Channel details are fetched two at a time, and failed
+  channel loads back off from 15 s up to 10 min.
 * **Background loading:** API calls run in a short-lived child process
   (`peotv-live --fetch-json`). Python networking in a thread next to Qt
   WebEngine stalled and crashed.

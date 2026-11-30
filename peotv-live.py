@@ -83,6 +83,22 @@ class AuthError(Exception):
     """The saved login is missing or no longer accepted: sign in again."""
 
 
+class RateLimited(Exception):
+    """The site's firewall (SafeLine) blocked this IP for sending requests too fast."""
+
+
+def is_block_page(code, body):
+    """True for the firewall's "Access Forbidden / Blocked for Access Too Fast" reply."""
+    if code == 429:
+        return True
+    text = body.decode("utf-8", "replace").lower() if isinstance(body, bytes) else str(body).lower()
+    return "too fast" in text or ("safeline" in text and "forbidden" in text)
+
+
+# Parallel channel-detail requests. Kept low: bursts trip the site's rate limit.
+DETAIL_WORKERS = 2
+
+
 def jwt_claims(token):
     try:
         part = token.split(".")[1]
@@ -186,8 +202,19 @@ class Api:
         if auth:
             h["Authorization"] = "Bearer " + self.tokens["accessToken"]
         req = urllib.request.Request(url, data=data, method=method, headers=h)
-        with urllib.request.urlopen(req, timeout=20, context=SSL_CTX) as r:
-            raw = r.read()
+        try:
+            with urllib.request.urlopen(req, timeout=20, context=SSL_CTX) as r:
+                raw = r.read()
+        except urllib.error.HTTPError as e:
+            # Checked first so a firewall 403 is never taken for a rejected login.
+            if e.code in (403, 429, 503):
+                try:
+                    body = e.read()
+                except Exception:
+                    body = b""
+                if is_block_page(e.code, body):
+                    raise RateLimited(f"rate-limited by the site (HTTP {e.code})") from None
+            raise
         return json.loads(raw) if raw else None
 
     def get(self, url, params=None):
@@ -215,6 +242,10 @@ class Api:
 # Package / premium logic (mirrors the site's resolveMonetizationCtas: a crown
 # is shown when a title is protected and the user's package doesn't unlock it)
 # --------------------------------------------------------------------------
+def _fmt_wait(seconds):
+    return f"{seconds // 60} min" if seconds >= 60 else f"{seconds} s"
+
+
 def _num(v):
     try:
         n = float(v)
@@ -327,13 +358,15 @@ def load_live_channels(api):
     if api.user_id:
         try:
             payment = api.get(f"{PAYMENT_API}/api/payment/user/{api.user_id}/details")
-        except AuthError:
+        except (AuthError, RateLimited):
             raise
         except Exception as e:
             dbg("payment details failed:", e)
         if payment and payment.get("addOnEntitlements"):
             try:
                 addons = api.get(PAYMENT_API + "/addOns", {"posterOrientation": "LANDSCAPE"})
+            except RateLimited:
+                raise
             except Exception as e:
                 dbg("add-ons failed:", e)
     ent = Entitlements(payment, addons)
@@ -352,12 +385,17 @@ def load_live_channels(api):
             continue
         keep.append((cat, m))
 
+    stop = threading.Event()   # set on rate limit: don't send the queued requests
+
     def details(entry):
         cat, m = entry
+        if stop.is_set():
+            return None
         try:
             d = api.get(f"{CONTENT_API}/api/content-details/by-slug/"
                         + urllib.parse.quote(m["slug"]))
-        except AuthError:
+        except (AuthError, RateLimited):
+            stop.set()
             raise
         except Exception as e:
             dbg("details failed:", m.get("slug"), e)
@@ -374,7 +412,7 @@ def load_live_channels(api):
                 "image": m.get("posterUrl") or m.get("posterLandScapeTitleUrl")
                 or m.get("posterTitleUrl") or ""}
 
-    with ThreadPoolExecutor(8) as pool:
+    with ThreadPoolExecutor(DETAIL_WORKERS) as pool:
         channels = [c for c in pool.map(details, keep) if c]
     return channels, notes
 
@@ -382,13 +420,17 @@ def load_live_channels(api):
 if args.fetch_json:
     # Used by the GUI: network work runs in this separate process, because
     # Python sockets/SSL in threads next to Chromium's in-process network
-    # service stalled and crashed. Exit 3 = sign in again, 2 = other failure.
+    # service stalled and crashed.
+    # Exit 3 = sign in again, 4 = rate-limited by the site, 2 = other failure.
     _api = Api(args.user_agent or DEFAULT_UA)
     try:
         _c, _n = load_live_channels(_api)
     except AuthError as _e:
         print(_e, file=sys.stderr)
         sys.exit(3)
+    except RateLimited as _e:
+        print(_e, file=sys.stderr)
+        sys.exit(4)
     except Exception as _e:
         print(f"{type(_e).__name__}: {_e}", file=sys.stderr)
         sys.exit(2)
@@ -401,6 +443,8 @@ if args.list:
         chans, _notes = load_live_channels(_api)
     except AuthError as _e:
         sys.exit(f"Not signed in ({_e}). Start the app and sign in first.")
+    except RateLimited as _e:
+        sys.exit(f"PEO TV is rate-limiting this connection ({_e}). Wait a while and try again.")
     for _n in _notes:
         print("note:", _n, file=sys.stderr)
     for _i, _c in enumerate(chans, 1):
@@ -478,6 +522,9 @@ JS_FOCUS_TRACKER = r"""
 
 JS_READ_SESSION = ("JSON.stringify({t: localStorage.getItem(%r), u: localStorage.getItem(%r)})"
                    % (LS_TOKENS, LS_USER_ID))
+JS_IS_BLOCKED = (r"(function(){var h=(document.documentElement?document.documentElement.outerHTML:'')"
+                 r".toLowerCase();return h.indexOf('too fast')>=0||"
+                 r"(h.indexOf('safeline')>=0&&h.indexOf('forbidden')>=0)})()")
 JS_CLEAR_SESSION = ("(function(){try{Object.keys(localStorage).forEach(function(k){"
                     "if(k.indexOf('derana-plus-')===0)localStorage.removeItem(k)});"
                     "sessionStorage.clear()}catch(e){}})()")
@@ -557,7 +604,9 @@ class LoginView(QWidget):
     Polls the page's localStorage and emits the tokens once the user is in."""
 
     signed_in = pyqtSignal(dict, object)
+    blocked = pyqtSignal(int)          # seconds until the automatic retry
     IDLE_HIDE_MS = 6000
+    BLOCK_RETRY_S = (300, 600, 1200, 1800)
 
     def __init__(self, profile, scale, toast):
         super().__init__()
@@ -578,6 +627,13 @@ class LoginView(QWidget):
         self.last_click_t = 0.0
         self.purge = False
         self.active = False
+        self.block_count = 0
+        self.block_retry = QTimer(self, singleShot=True, timeout=self.reload)
+
+    def reload(self):
+        self.block_retry.stop()
+        if self.active:
+            self.view.load(QUrl(SIGNIN_URL))
 
     def start(self, purge_old_session):
         self.purge = purge_old_session
@@ -589,6 +645,7 @@ class LoginView(QWidget):
     def stop(self):
         self.active = False
         self.poll.stop()
+        self.block_retry.stop()
         self.set_text_mode(False)
         self.view.setUrl(QUrl("about:blank"))
 
@@ -611,6 +668,21 @@ class LoginView(QWidget):
             return
         if not ok:
             self.toast.show_message("Couldn't load the sign-in page. Menu → Reload.", 4000)
+            return
+        if self.page.url().host().endswith("peomobile.com"):
+            self.page.runJavaScript(JS_IS_BLOCKED, 0, self._check_blocked)
+
+    def _check_blocked(self, is_blocked):
+        if not self.active:
+            return
+        if not is_blocked:
+            self.block_count = 0
+            return
+        # Wait before trying again: reloading straight away extends the block.
+        delay = self.BLOCK_RETRY_S[min(self.block_count, len(self.BLOCK_RETRY_S) - 1)]
+        self.block_count += 1
+        self.block_retry.start(delay * 1000)
+        self.blocked.emit(delay)
 
     def check_session(self):
         if not self.active or self.purge or not self.page.url().host().endswith("peomobile.com"):
@@ -755,6 +827,7 @@ class LoginView(QWidget):
 class Loader(QObject):
     done = pyqtSignal(list, list)
     auth_failed = pyqtSignal(str)
+    rate_limited = pyqtSignal(str)
     failed = pyqtSignal(str)
 
     def __init__(self, ua):
@@ -795,6 +868,8 @@ class Loader(QObject):
                 err = f"bad loader output: {e}"
         if code == 3:
             self.auth_failed.emit(err.splitlines()[-1] if err else "signed out")
+        elif code == 4:
+            self.rate_limited.emit(err.splitlines()[-1] if err else "rate-limited")
         else:
             self.failed.emit((err.splitlines() or ["loader failed"])[-1][:200])
 
@@ -823,11 +898,13 @@ class MainWindow(QMainWindow):
 
         self.login = LoginView(profile, self.scale, self.toast)
         self.login.signed_in.connect(self.on_signed_in)
+        self.login.blocked.connect(self.on_login_blocked)
         self.stack.addWidget(self.login)
 
         self.loader = Loader(api.ua)
         self.loader.done.connect(self.on_channels)
         self.loader.auth_failed.connect(self.on_auth_failed)
+        self.loader.rate_limited.connect(self.on_rate_limited)
         self.loader.failed.connect(self.on_load_failed)
 
         self.ui_ready = False
@@ -835,6 +912,8 @@ class MainWindow(QMainWindow):
         self.playing = False
         self.last_back_t = 0.0
         self.retry_timer = QTimer(self, singleShot=True, timeout=self.loader.start)
+        self.fail_count = 0    # consecutive failed loads, for back-off
+        self.limit_count = 0   # consecutive rate-limit blocks
 
         self.load_ui()
         if api.signed_in:
@@ -883,6 +962,7 @@ class MainWindow(QMainWindow):
         self.loader.start()
 
     def on_channels(self, chans, notes):
+        self.fail_count = self.limit_count = 0
         self.channels = chans
         self.push_channels()
         if notes:
@@ -900,11 +980,33 @@ class MainWindow(QMainWindow):
 
     def on_load_failed(self, why):
         dbg("load failed:", why)
+        delay = min(15 * 2 ** self.fail_count, 600)   # 15 s, 30 s, … up to 10 min
+        self.fail_count += 1
         if self.channels:
             self.toast.show_message("Couldn't refresh channels; retrying…")
         else:
-            self.js(f"App.setStatus({json.dumps(f'Could not load channels ({why}). Retrying…')})")
-        self.retry_timer.start(15000)
+            msg = f"Could not load channels ({why}). Retrying in {_fmt_wait(delay)}…"
+            self.js(f"App.setStatus({json.dumps(msg)})")
+        self.retry_timer.start(delay * 1000)
+
+    def on_rate_limited(self, why):
+        dbg("rate-limited:", why)
+        delay = LoginView.BLOCK_RETRY_S[min(self.limit_count, len(LoginView.BLOCK_RETRY_S) - 1)]
+        self.limit_count += 1
+        msg = (f"PEO TV is rate-limiting this connection. "
+               f"Retrying in {_fmt_wait(delay)}…")
+        if self.channels:
+            self.toast.show_message(msg, 6000)
+        else:
+            self.js(f"App.setStatus({json.dumps(msg)})")
+        self.retry_timer.start(delay * 1000)
+
+    def on_login_blocked(self, delay):
+        at = time.strftime("%H:%M", time.localtime(time.time() + delay))
+        self.toast.show_message(
+            "PEO TV is rate-limiting this connection (\"Access Too Fast\").\n"
+            f"Retrying automatically at {at} - please wait, reloading now makes it longer.",
+            delay * 1000)
 
     def on_ui_message(self, typ, data):
         if typ == "ready":
@@ -938,7 +1040,7 @@ class MainWindow(QMainWindow):
             menu.addAction(a)
 
         if self.stack.currentWidget() is self.login:
-            add("Reload sign-in page", lambda: self.login.view.load(QUrl(SIGNIN_URL)))
+            add("Reload sign-in page", self.login.reload)
         else:
             add("Refresh channel list", self.refresh_channels)
             auto = self.settings.value("autoplay", False, type=bool)
@@ -950,6 +1052,7 @@ class MainWindow(QMainWindow):
 
     def refresh_channels(self):
         self.toast.show_message("Refreshing channels…")
+        self.retry_timer.stop()
         self.loader.start()
 
     def toggle_autoplay(self):
