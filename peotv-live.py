@@ -61,6 +61,7 @@ DEFAULT_UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like G
               "Chrome/134.0.0.0 Safari/537.36")
 
 APP_ID = "peotv-live"
+RECENT_MAX = 5   # channels shown in "Recently watched"
 
 # Built once, before Qt WebEngine loads: creating SSL contexts later from worker
 # threads crashed (OpenSSL vs. Chromium init race).
@@ -952,10 +953,19 @@ class MainWindow(QMainWindow):
         else:
             self.tv_page.runJavaScript(code)
 
+    def recent_channels(self):
+        """Most recently watched channel ids, newest first."""
+        try:
+            ids = json.loads(self.settings.value("recent_channels", "[]") or "[]")
+            return [i for i in ids if isinstance(i, (int, str))][:RECENT_MAX]
+        except (TypeError, ValueError):
+            return []
+
     def push_channels(self):
         if self.ui_ready:
             last = self.settings.value("last_channel")
-            self.js(f"App.setChannels({json.dumps(self.channels)}, {json.dumps(_num(last))})")
+            self.js(f"App.setChannels({json.dumps(self.channels)}, {json.dumps(_num(last))}, "
+                    f"{json.dumps(self.recent_channels())})")
 
     # ---------- events
     def on_signed_in(self, tokens, user_id):
@@ -1022,6 +1032,9 @@ class MainWindow(QMainWindow):
         elif typ == "playing":
             self.playing = True
             self.settings.setValue("last_channel", data.get("id"))
+            cid = data.get("id")
+            recent = [cid] + [r for r in self.recent_channels() if r != cid]
+            self.settings.setValue("recent_channels", json.dumps(recent[:RECENT_MAX]))
         elif typ == "stopped":
             self.playing = False
 

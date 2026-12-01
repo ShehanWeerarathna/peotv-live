@@ -88,6 +88,7 @@
     <h1>Live TV</h1><span class="count" id="count"></span>
     <span class="hint">OK play · Ch± zap · Back return · Menu options</span>
   </header>
+  <div id="recent"></div>
   <div id="rows"></div>
 </div>
 <div id="status"><div class="spinner"></div><div id="statusText">Loading channels…</div></div>
@@ -112,7 +113,8 @@ function send(type, data) { console.debug(TAG + JSON.stringify({ type, data }));
 function log(...a) { console.log("[ui]", ...a); }
 
 const App = {
-  channels: [], cards: [], focusIdx: 0, current: -1, hls: null,
+  // cards = recent-row cards followed by the main-grid cards; cardCh maps a card to its channel.
+  channels: [], cards: [], cardCh: [], mainCards: [], recent: [], focusIdx: 0, current: -1, hls: null,
   osdTimer: null, retryTimer: null, retries: 0, stallTimer: null, numBuf: "", numTimer: null,
 
   // ---------- data from Python
@@ -123,12 +125,27 @@ const App = {
       /…$/.test(text || "") ? "" : "none";
   },
 
-  setChannels(list, lastId) {
-    const prevId = this.channels[this.focusIdx] && this.channels[this.focusIdx].id;
+  makeCard(i) {
+    const ch = this.channels[i];
+    const c = document.createElement("div");
+    c.className = "card";
+    if (ch.image) c.style.backgroundImage = `url("${ch.image.replace(/"/g, "%22")}")`;
+    c.innerHTML = `<div class="shade"></div><span class="badge">Live</span>
+      <span class="num">${i + 1}</span><div class="name"></div>`;
+    c.querySelector(".name").textContent = ch.title;
+    c.addEventListener("click", () => { this.focusCard(this.cards.indexOf(c)); this.play(i); });
+    return c;
+  },
+
+  setChannels(list, lastId, recentIds) {
+    const prev = this.cards[this.focusIdx];
+    const prevId = prev && this.channels[this.cardCh[this.focusIdx]].id;
+    const prevInRecent = prev && this.focusIdx < this.cards.length - this.mainCards.length;
     this.channels = list;
+    if (Array.isArray(recentIds)) this.recent = recentIds;
     const rows = $("rows");
     rows.innerHTML = "";
-    this.cards = [];
+    this.mainCards = [];
     let cat = null, grid = null;
     list.forEach((ch, i) => {
       if (ch.category !== cat) {
@@ -136,25 +153,66 @@ const App = {
         const h = document.createElement("h2"); h.textContent = cat; rows.appendChild(h);
         grid = document.createElement("div"); grid.className = "grid"; rows.appendChild(grid);
       }
-      const c = document.createElement("div");
-      c.className = "card";
-      if (ch.image) c.style.backgroundImage = `url("${ch.image.replace(/"/g, "%22")}")`;
-      c.innerHTML = `<div class="shade"></div><span class="badge">Live</span>
-        <span class="num">${i + 1}</span><div class="name"></div>`;
-      c.querySelector(".name").textContent = ch.title;
-      c.addEventListener("click", () => { this.focus(i); this.play(i); });
+      const c = this.makeCard(i);
       grid.appendChild(c);
-      this.cards.push(c);
+      this.mainCards.push(c);
     });
+    this.renderRecent();
     $("count").textContent = list.length ? `${list.length} channels` : "";
     this.setStatus(list.length ? "" : "No live channels available on your package.");
-    const want = prevId ?? lastId;
-    const idx = Math.max(0, list.findIndex((c) => c.id === want));
-    if (list.length) this.focus(idx, true);
+    if (!list.length) return;
+    const nRecent = this.cards.length - this.mainCards.length;
+    if (prevInRecent && nRecent) {
+      // Stay on the same recent card.
+      const k = this.cardCh.findIndex((ci, k) => k < nRecent && list[ci].id === prevId);
+      this.focusCard(Math.max(0, k), true);
+    } else if (!prev && nRecent) {
+      this.focusCard(0, true);    // start on the most recently watched channel
+    } else {
+      const want = prevId ?? lastId;
+      this.focus(Math.max(0, list.findIndex((c) => c.id === want)), true);
+    }
+  },
+
+  // ---------- recently watched (max 5)
+  RECENT_MAX: 5,
+
+  renderRecent() {
+    const box = $("recent");
+    box.innerHTML = "";
+    const idxs = this.recent
+      .map((id) => this.channels.findIndex((c) => c.id === id))
+      .filter((i) => i >= 0).slice(0, this.RECENT_MAX);
+    const recentCards = [];
+    if (idxs.length) {
+      const h = document.createElement("h2"); h.textContent = "Recently watched";
+      const grid = document.createElement("div"); grid.className = "grid";
+      idxs.forEach((i) => { const c = this.makeCard(i); grid.appendChild(c); recentCards.push(c); });
+      box.append(h, grid);
+    }
+    this.cards = recentCards.concat(this.mainCards);
+    this.cardCh = idxs.concat(this.channels.map((_c, i) => i));
+    this.markPlaying();
+  },
+
+  addRecent(id) {
+    this.recent = [id].concat(this.recent.filter((r) => r !== id)).slice(0, this.RECENT_MAX);
+    this.recentDirty = true;
+  },
+
+  markPlaying() {
+    this.cards.forEach((c, k) => c.classList.toggle("playing", this.cardCh[k] === this.current));
   },
 
   // ---------- browse navigation
+  // Focus a channel's card in the main grid (i = channel index).
   focus(i, instant) {
+    if (!this.mainCards.length) return;
+    i = Math.max(0, Math.min(this.mainCards.length - 1, i));
+    this.focusCard(this.cards.length - this.mainCards.length + i, instant);
+  },
+
+  focusCard(i, instant) {
     if (!this.cards.length) return;
     i = Math.max(0, Math.min(this.cards.length - 1, i));
     this.cards[this.focusIdx] && this.cards[this.focusIdx].classList.remove("focus");
@@ -183,7 +241,7 @@ const App = {
       if (score < bestScore) { bestScore = score; best = i; }
     });
     if (best < 0 && dx) best = this.focusIdx + dx;   // wrap to next/prev row
-    if (best >= 0 && best < this.cards.length) this.focus(best);
+    if (best >= 0 && best < this.cards.length) this.focusCard(best);
   },
 
   // ---------- playback
@@ -193,8 +251,9 @@ const App = {
     const ch = this.channels[i];
     this.current = i;
     this.retries = 0;
-    this.cards.forEach((c, k) => c.classList.toggle("playing", k === i));
     document.body.classList.add("playing");
+    this.markPlaying();
+    this.addRecent(ch.id);
     this.showOsd();
     send("playing", { id: ch.id, title: ch.title });
     this.load(ch.url);
@@ -254,6 +313,8 @@ const App = {
     this.destroyHls();
     this.msg("");
     document.body.classList.remove("playing");
+    if (this.recentDirty) { this.recentDirty = false; this.renderRecent(); }
+    else this.markPlaying();
     if (this.current >= 0) this.focus(this.current, true);
     send("stopped", {});
   },
@@ -315,9 +376,9 @@ const App = {
       case "down": this.move(0, 1); return true;
       case "left": this.move(-1, 0); return true;
       case "right": this.move(1, 0); return true;
-      case "chup": this.focus(this.focusIdx - 1); return true;
-      case "chdown": this.focus(this.focusIdx + 1); return true;
-      case "ok": this.play(this.focusIdx); return true;
+      case "chup": this.focusCard(this.focusIdx - 1); return true;
+      case "chdown": this.focusCard(this.focusIdx + 1); return true;
+      case "ok": this.play(this.cardCh[this.focusIdx]); return true;
       case "back": return false;   // Python decides (press twice to quit)
     }
     return false;
