@@ -16,7 +16,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 DEBUG = bool(os.environ.get("PEOLIVE_DEBUG"))
 

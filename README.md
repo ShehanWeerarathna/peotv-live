@@ -36,7 +36,12 @@ once: the session is saved and refreshed automatically.
 | Player | OK (or `i`) | Show channel info and jump to the live edge |
 | Player | Back | Back to the grid |
 | Grid | Back ×2 | Quit |
-| Anywhere | Menu / F1 | Refresh list, *Start on last channel*, Sign out, Exit |
+| Anywhere | Menu / F1 | *Stretch picture* (while playing), Refresh list, *Start on last channel*, Sign out, Exit |
+
+**Stretch picture:** some channels (e.g. Ada Derana 24) send a 16:9 picture
+squeezed to about 4:3, with black bars at the sides. While such a channel is
+playing, choose *Stretch picture* in the menu to fill the width again. The
+app remembers the setting for each channel.
 
 ## How it works
 
@@ -44,7 +49,9 @@ once: the session is saved and refreshed automatically.
   (`derana-plus-auth-tokens`), not in cookies. After you sign in, the app reads
   them from the page and saves them to `~/.local/share/peotv-live/auth.json`
   (mode 600). It refreshes them through `auth.peotv.lk/auth/v2/token`. If the
-  refresh is rejected, the sign-in page opens again.
+  PEO TV API itself rejects the refresh (a JSON error reply) twice, 10 s
+  apart, the sign-in page opens again. An error page from a captive portal,
+  router or proxy while the network is still coming up doesn't sign you out.
 * **Channel list:** comes from the *Channels* screen (`screen.peotv.lk`).
   Every live channel shows the site's red LIVE badge. A scheduled live event
   shows LIVE only between its start and end times, so the app applies the
@@ -121,7 +128,7 @@ mouse and keyboard as usual; the app switches to the channel grid by itself.
 | PgUp / PgDn | Previous / next channel |
 | Digits | Tune channel number |
 | Esc / Backspace | Back to the grid; on the grid, leave full screen, or press twice to quit |
-| F1, right-click, ☰ button | Menu: Refresh, *Start on last channel*, Full screen, Sign out, Exit |
+| F1, right-click, ☰ button | Menu: *Stretch picture* (while playing), Refresh, *Start on last channel*, Full screen, Sign out, Exit |
 | F11, `f`, double-click video | Toggle full screen (remembered for next start) |
 | Click a channel | Play it; move the mouse during playback for on-screen buttons |
 
