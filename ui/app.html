@@ -109,7 +109,10 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const TAG = "__peolive:";
-function send(type, data) { console.debug(TAG + JSON.stringify({ type, data })); }
+function send(type, data) {
+  if (window.__peoliveBridge) window.__peoliveBridge(type, data);   // Windows build (desktop.js)
+  else console.debug(TAG + JSON.stringify({ type, data }));         // Qt build
+}
 function log(...a) { console.log("[ui]", ...a); }
 
 const App = {

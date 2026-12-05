@@ -6,6 +6,7 @@ the live channels your package includes** (premium "crown" channels are left
 out) and plays them straight away in a built-in player.
 
 Python + PyQt6 WebEngine, for Plasma Bigscreen or any TV-style Linux box.
+There is also a [Windows desktop build](#windows) with an installer.
 
 ## Install
 
@@ -66,9 +67,13 @@ once: the session is saved and refreshed automatically.
   then 30 min) instead of reloading. A firewall 403 is never treated as a
   rejected login. Channel details are fetched two at a time, and failed
   channel loads back off from 15 s up to 10 min.
-* **Background loading:** API calls run in a short-lived child process
+* **Background loading (Linux):** API calls run in a short-lived child process
   (`peotv-live --fetch-json`). Python networking in a thread next to Qt
   WebEngine stalled and crashed.
+* **Code layout:** `peolive_core.py` holds the shared backend (sign-in tokens,
+  channel list, premium filter). `peotv-live.py` is the Qt front end (Linux)
+  and `peolive_win.py` is the WebView2 front end (Windows). Both use the same
+  player page, `ui/app.html`.
 
 ## Options
 
@@ -81,3 +86,72 @@ once: the session is saved and refreshed automatically.
 
 `PEOLIVE_DEBUG=1` logs API decisions (premium / DRM skips) and page console
 output to stderr.
+
+## Windows
+
+A desktop build for Windows 10/11 (x64), including Windows 10 LTSC, with a
+standard installer.
+
+**Requirements**
+
+* Microsoft Edge **WebView2 Runtime**. It's built into Windows 11. On
+  Windows 10 / LTSC, install it from
+  <https://go.microsoft.com/fwlink/p/?LinkId=2124703> if it isn't there yet.
+* **.NET Framework 4.7.2** or later. Windows 10 LTSC 2019 and 2021 include it;
+  LTSB 2016 needs an update to 4.8.
+
+The installer checks for both and tells you if one is missing. On an "N"
+edition of Windows (no media components), install the Media Feature Pack if
+channels list but video won't play.
+
+**Install:** run `PEO-Live-TV-Setup-<version>.exe`. By default it installs for
+the current user only, so no admin rights are needed. It can also install for
+all users. It adds a Start menu entry, and a desktop icon if you choose. The
+installer isn't code-signed, so Windows SmartScreen may show "Windows protected
+your PC": choose *More info → Run anyway*.
+
+**First run:** the PEO TV sign-in page opens in the app window. Sign in with
+mouse and keyboard as usual; the app switches to the channel grid by itself.
+
+**Controls**
+
+| Key / mouse | Action |
+|---|---|
+| Arrows, Enter | Move, play |
+| PgUp / PgDn | Previous / next channel |
+| Digits | Tune channel number |
+| Esc / Backspace | Back to the grid; on the grid, leave full screen, or press twice to quit |
+| F1, right-click, ☰ button | Menu: Refresh, *Start on last channel*, Full screen, Sign out, Exit |
+| F11, `f`, double-click video | Toggle full screen (remembered for next start) |
+| Click a channel | Play it; move the mouse during playback for on-screen buttons |
+
+Remote controls that send these keys (or media/channel keys) also work.
+
+**Data:** `%LOCALAPPDATA%\peotv-live` (login, settings, browser data). The
+uninstaller asks whether to delete it. Start the app with `--debug` to write
+`debug.log` there.
+
+**Why WebView2:** the Qt WebEngine builds available on Windows (pip/PyPI)
+come without the H.264/AAC codecs that PEO TV streams use, so video wouldn't
+play. Edge WebView2 has them, with hardware decoding. `peolive_win.py` serves
+the same `ui/app.html` player at a `peomobile.com` address inside WebView2,
+without fetching it from the network, so the stream CDN accepts its requests,
+just as in the Qt build.
+
+### Building the installer
+
+On a Windows PC with Python 3.10+ (64-bit) and
+[Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File windows\build.ps1
+```
+
+This creates `build\venv`, installs `windows\requirements.txt` (pywebview,
+PyInstaller), and writes:
+
+* `dist\PEOLiveTV\` — the app folder (portable; run `PEOLiveTV.exe`)
+* `dist\PEO-Live-TV-Setup-<version>.exe` — the installer
+
+The version comes from `__version__` in `peolive_core.py`. Use `-SkipInstaller`
+to build only the app folder.

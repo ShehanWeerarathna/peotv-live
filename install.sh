@@ -10,6 +10,7 @@ else
   APPDIR="$HOME/.local/share/peotv-live/app"; BIN="$HOME/.local/bin"; SHARE="$HOME/.local/share"
 fi
 install -Dm755 "$DIR/peotv-live.py" "$APPDIR/peotv-live.py"
+install -Dm644 "$DIR/peolive_core.py" "$APPDIR/peolive_core.py"
 install -Dm644 "$DIR/ui/app.html" "$APPDIR/ui/app.html"
 install -Dm644 "$DIR/ui/hls.min.js" "$APPDIR/ui/hls.min.js"
 mkdir -p "$BIN"
