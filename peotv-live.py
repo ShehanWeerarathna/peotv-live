@@ -526,6 +526,7 @@ class MainWindow(QMainWindow):
         self.ui_ready = False
         self.channels = []
         self.playing = False
+        self.stretch = False   # current channel's picture is stretched (see app.html)
         self.last_back_t = 0.0
         self.retry_timer = QTimer(self, singleShot=True, timeout=self.loader.start)
         self.fail_count = 0    # consecutive failed loads, for back-off
@@ -651,10 +652,13 @@ class MainWindow(QMainWindow):
                 self.js("App.setStatus('Loading channels…')")
         elif typ == "playing":
             self.playing = True
+            self.stretch = bool(data.get("stretch"))
             self.settings.setValue("last_channel", data.get("id"))
             cid = data.get("id")
             recent = [cid] + [r for r in self.recent_channels() if r != cid]
             self.settings.setValue("recent_channels", json.dumps(recent[:RECENT_MAX]))
+        elif typ == "stretch":
+            self.stretch = bool(data.get("on"))
         elif typ == "stopped":
             self.playing = False
 
@@ -679,6 +683,9 @@ class MainWindow(QMainWindow):
         if self.stack.currentWidget() is self.login:
             add("Reload sign-in page", self.login.reload)
         else:
+            if self.playing:
+                add(("✓ " if self.stretch else "    ") + "Stretch picture (squeezed 4:3)",
+                    lambda: self.js("App.toggleStretch()"))
             add("Refresh channel list", self.refresh_channels)
             auto = self.settings.value("autoplay", False, type=bool)
             add(("✓ " if auto else "    ") + "Start on last channel", self.toggle_autoplay)

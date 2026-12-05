@@ -57,10 +57,18 @@
   #status.hidden { display: none; }
 
   /* ---------- player ---------- */
-  #player { position: absolute; inset: 0; background: #000; display: none; }
+  #player { position: absolute; inset: 0; background: #000; display: none; overflow: hidden; }
   body.playing #player { display: block; }
   body.playing #browse { visibility: hidden; }
   video { width: 100%; height: 100%; object-fit: contain; background: #000; }
+  /* Some channels (e.g. Ada Derana 24) send a 16:9 picture squeezed to 4:3 inside a
+     16:9 frame with black side bars. Stretch it back: the picture is ~786 of 1024 px. */
+  body.stretch video { transform: scaleX(1.305); }
+  #pnote { position: absolute; left: 50%; top: calc(4 * var(--s)); transform: translateX(-50%);
+    font-size: calc(2.2 * var(--s)); background: rgba(0,0,0,.7);
+    padding: calc(1.2 * var(--s)) calc(2.4 * var(--s)); border-radius: calc(1 * var(--s));
+    transition: opacity .3s ease; }
+  #pnote.hidden { opacity: 0; }
   #osd { position: absolute; left: 0; right: 0; bottom: 0;
     padding: calc(5 * var(--s)) calc(5 * var(--s)) calc(4 * var(--s));
     background: linear-gradient(180deg, rgba(0,0,0,0), rgba(0,0,0,.85));
@@ -95,6 +103,7 @@
 
 <div id="player">
   <video id="video" autoplay playsinline></video>
+  <div id="pnote" class="hidden"></div>
   <div id="osd" class="hidden">
     <img id="osdImg" alt="">
     <div><div class="t" id="osdTitle"></div>
@@ -247,6 +256,39 @@ const App = {
     if (best >= 0 && best < this.cards.length) this.focusCard(best);
   },
 
+  // ---------- picture stretch (per channel, kept in this page's localStorage)
+  stretchIds() {
+    try { const a = JSON.parse(localStorage.getItem("peolive-stretch") || "[]");
+          return Array.isArray(a) ? a : []; } catch (e) { return []; }
+  },
+  isStretched() {
+    const ch = this.channels[this.current];
+    return !!ch && document.body.classList.contains("playing") && this.stretchIds().includes(ch.id);
+  },
+  applyStretch() {
+    const ch = this.channels[this.current];
+    document.body.classList.toggle("stretch", !!ch && this.stretchIds().includes(ch.id));
+  },
+  toggleStretch() {
+    const ch = this.channels[this.current];
+    if (!ch || !document.body.classList.contains("playing")) return false;
+    const ids = this.stretchIds().filter((x) => x !== ch.id);
+    const on = !this.stretchIds().includes(ch.id);
+    if (on) ids.push(ch.id);
+    try { localStorage.setItem("peolive-stretch", JSON.stringify(ids)); } catch (e) {}
+    this.applyStretch();
+    this.note(on ? "Stretch picture: on (for " + ch.title + ")" : "Stretch picture: off");
+    send("stretch", { id: ch.id, on });
+    return on;
+  },
+  note(text) {
+    const n = $("pnote");
+    n.textContent = text;
+    n.classList.remove("hidden");
+    clearTimeout(this.noteTimer);
+    this.noteTimer = setTimeout(() => n.classList.add("hidden"), 2500);
+  },
+
   // ---------- playback
   play(i) {
     if (!this.channels.length) return;
@@ -255,10 +297,11 @@ const App = {
     this.current = i;
     this.retries = 0;
     document.body.classList.add("playing");
+    this.applyStretch();
     this.markPlaying();
     this.addRecent(ch.id);
     this.showOsd();
-    send("playing", { id: ch.id, title: ch.title });
+    send("playing", { id: ch.id, title: ch.title, stretch: this.isStretched() });
     this.load(ch.url);
   },
 
@@ -315,7 +358,7 @@ const App = {
     clearTimeout(this.retryTimer);
     this.destroyHls();
     this.msg("");
-    document.body.classList.remove("playing");
+    document.body.classList.remove("playing", "stretch");
     if (this.recentDirty) { this.recentDirty = false; this.renderRecent(); }
     else this.markPlaying();
     if (this.current >= 0) this.focus(this.current, true);

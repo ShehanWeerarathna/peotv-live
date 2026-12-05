@@ -70,6 +70,8 @@
       if (t !== this.token) return;
       const items = [];
       if (playing()) items.push({ label: "Back to channels", key: "Esc", fn: () => App.stop() });
+      if (playing()) items.push({ label: "Stretch picture (squeezed 4:3)", check: App.isStretched(),
+                                  fn: () => App.toggleStretch() });
       items.push({ label: "Refresh channel list", fn: () => call("menu_action", "refresh") });
       items.push({ label: "Start on last channel", check: !!st.autoplay,
                    fn: () => call("menu_action", "autoplay") });
