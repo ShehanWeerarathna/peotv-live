@@ -89,6 +89,18 @@ class RateLimited(Exception):
     """The site's firewall (SafeLine) blocked this IP for sending requests too fast."""
 
 
+def is_api_rejection(e):
+    """True only when an HTTP error came from the PEO TV API itself (a JSON error
+    body). A captive portal, router page or proxy that answers 401/403 while the
+    device has no real internet must not be taken as "signed out"."""
+    body = getattr(e, "body", b"") or b""
+    try:
+        d = json.loads(body)
+    except (ValueError, TypeError):
+        return False
+    return isinstance(d, dict)
+
+
 def is_block_page(code, body):
     """True for the firewall's "Access Forbidden / Blocked for Access Too Fast" reply."""
     if code == 429:
@@ -195,7 +207,7 @@ class Api:
                 d = self._raw("POST", AUTH_API + "/auth/v2/token",
                               {"refreshToken": self.tokens["refreshToken"]}, auth=False)
             except urllib.error.HTTPError as e:
-                if e.code in (400, 401, 403):
+                if e.code in (400, 401, 403) and is_api_rejection(e):
                     raise AuthError(f"token refresh rejected ({e.code})")
                 raise
             t = d.get("tokens", d)
@@ -223,14 +235,13 @@ class Api:
             with urllib.request.urlopen(req, timeout=20, context=SSL_CTX) as r:
                 raw = r.read()
         except urllib.error.HTTPError as e:
+            try:
+                e.body = e.read()   # kept for is_api_rejection
+            except Exception:
+                e.body = b""
             # Checked first so a firewall 403 is never taken for a rejected login.
-            if e.code in (403, 429, 503):
-                try:
-                    body = e.read()
-                except Exception:
-                    body = b""
-                if is_block_page(e.code, body):
-                    raise RateLimited(f"rate-limited by the site (HTTP {e.code})") from None
+            if e.code in (403, 429, 503) and is_block_page(e.code, e.body):
+                raise RateLimited(f"rate-limited by the site (HTTP {e.code})") from None
             raise
         return json.loads(raw) if raw else None
 
@@ -244,13 +255,13 @@ class Api:
         try:
             return self._raw("GET", url)
         except urllib.error.HTTPError as e:
-            if e.code != 401:
+            if e.code != 401 or not is_api_rejection(e):
                 raise
         self.refresh()
         try:
             return self._raw("GET", url)
         except urllib.error.HTTPError as e:
-            if e.code == 401:
+            if e.code == 401 and is_api_rejection(e):
                 raise AuthError("session rejected")
             raise
 

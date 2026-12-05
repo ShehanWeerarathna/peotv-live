@@ -529,6 +529,7 @@ class MainWindow(QMainWindow):
         self.last_back_t = 0.0
         self.retry_timer = QTimer(self, singleShot=True, timeout=self.loader.start)
         self.fail_count = 0    # consecutive failed loads, for back-off
+        self.auth_fail_count = 0   # consecutive "signed out" replies
         self.limit_count = 0   # consecutive rate-limit blocks
 
         self.load_ui()
@@ -581,13 +582,14 @@ class MainWindow(QMainWindow):
     # ---------- events
     def on_signed_in(self, tokens, user_id):
         self.api.set_session(tokens, user_id)
+        self.auth_fail_count = 0
         self.toast.show_message("Signed in")
         self.show_tv()
         self.js("App.setStatus('Loading channels…')")
         self.loader.start()
 
     def on_channels(self, chans, notes):
-        self.fail_count = self.limit_count = 0
+        self.fail_count = self.limit_count = self.auth_fail_count = 0
         self.channels = chans
         self.push_channels()
         if notes:
@@ -600,6 +602,13 @@ class MainWindow(QMainWindow):
 
     def on_auth_failed(self, why):
         dbg("auth failed:", why)
+        self.auth_fail_count += 1
+        if self.auth_fail_count < 2:
+            # Check once more before dropping the saved login: right after boot the
+            # network may still be coming up, and its answers can't be trusted yet.
+            self.retry_timer.start(10000)
+            return
+        self.auth_fail_count = 0
         self.api.clear()
         self.show_login(purge=True)
 
@@ -689,6 +698,8 @@ class MainWindow(QMainWindow):
         self.toast.show_message("Start on last channel: " + ("on" if v else "off"))
 
     def sign_out(self):
+        self.retry_timer.stop()
+        self.auth_fail_count = 0
         self.api.clear()
         self.channels = []
         self.push_channels()
