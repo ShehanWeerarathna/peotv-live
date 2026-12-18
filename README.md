@@ -6,7 +6,9 @@ the live channels your package includes** (premium "crown" channels are left
 out) and plays them straight away in a built-in player.
 
 Python + PyQt6 WebEngine, for Plasma Bigscreen or any TV-style Linux box.
-There is also a [Windows desktop build](#windows) with an installer.
+There is also a [Windows desktop build](#windows) with an installer, and a
+native Android TV app in its own repo,
+[peotv-live-androidtv](https://github.com/ShehanWeerarathna/peotv-live-androidtv).
 
 ## Install
 
